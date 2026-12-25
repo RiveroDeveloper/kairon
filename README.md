@@ -1,10 +1,14 @@
 ![Kairon welcome screen in the terminal](docs/welcome.png)
 
-A copy-on-write file system in C++17, with a terminal interface that shows what happens to every block.
+Kairon keeps every version of your files without saving again what did not change. Change one word and only the piece that contains it is saved again. You can go back to any earlier version, and the terminal shows what is stored at each step.
 
-**New here? Run `make run` and choose "Take the one minute tour".** It walks you through a sample file: you look at its versions, change a word, save it, and see which blocks were written and which were reused. Type `/tour` at any time to repeat it.
+It is a small file system written in C++17 to show how copy-on-write works. It runs inside its own simulated disk, a single file called `kairon.img`, and **does not open or change the other files on your computer**.
 
-Each time a file is saved Kairon keeps the previous version. The new version reuses the blocks that did not change and copies only the ones that did.
+**New here?** [Run it](#run-it) and choose "Take the one minute tour". You will change a sample file and see what gets saved. Type `/tour` at any time to repeat it.
+
+## What You See
+
+Files are split into small pieces called blocks. Each column is a version of the file and each bar is a block:
 
 ```
  v1                  v2                  v3                  v4 current
@@ -16,7 +20,7 @@ Each time a file is saved Kairon keeps the previous version. The new version reu
  [ The pier light is ] [ The pier light works again after the repair      x3 ]
 ```
 
-A block shared by several versions is drawn as one long piece. The number on the right is its reference counter.
+A long bar is one block shared by several versions, so it is stored only once. The number on the right is how many versions use it. In the terminal, pink blocks are the ones the selected version had to save, and blue ones are reused from the version it came from.
 
 ## Run It
 
