@@ -1,89 +1,62 @@
-# COWFS Library API Documentation and Usage
+# Kairon
 
-## Introduction
+A copy-on-write file system in C++17, with a terminal interface that shows what happens to every block.
 
-The COWFS (Copy-on-Write File System) library implements a file system that uses the Copy-on-Write mechanism to manage writes and file versioning. This system guarantees data integrity and allows access to the version history of each file.
+Each time a file is saved Kairon keeps the previous version. The new version reuses the blocks that did not change and copies only the ones that did.
 
-## Main Features
+```
+ v1                  v2                  v3                  v4 current
+ first save          1 changed           1 changed           2 changed
 
-- **Automatic versioning**: Each write operation creates a new version of the file.
-- **Optimized reads**: Read operations always access the latest available version.
-- **Efficient memory management**: Uses reference techniques and garbage collection to minimize storage overhead.
-- **Version rollback**: Allows reverting to previous versions of a file.
-- **Delta detection**: Stores only changes between versions to optimize space usage.
+ [ Harbor log for December, kept by the night watch at north pier.        x4 ]
+ [ Low tide at 06:40 under a clear sky, with no wind      x3 ] [ Low tide at  ]
+ [ Two fishing boats left before sunrise and sailed to the island.        x4 ]
+ [ The pier light is ] [ The pier light works again after the repair      x3 ]
+```
 
-## Library Structure
+A block shared by several versions is drawn as one long piece. The number on the right is its reference counter.
 
-### Main Constants
+## How It Works
 
-- `BLOCK_SIZE`: 4096 bytes (size of each data block)
-- `MAX_FILENAME_LENGTH`: 255 characters (maximum filename length)
-- `MAX_FILES`: 1024 (maximum number of files in the system)
+**Block maps.** Every version stores the list of blocks that form its content and how many bytes it uses of each one. Versions share a block by listing the same index.
 
-### Data Types
+**Writes.** A block is reused when its bytes are still at the same distance from the start or from the end of the file. Inserting a word in the middle therefore copies the block it falls in and shares the rest. Small neighboring pieces are merged into the copy, so repeated edits do not break the file into fragments.
 
-- `fd_t`: Type for file descriptors (int32_t)
-- `FileMode`: Enumeration for file opening modes
-  - `READ`: Read mode
-  - `WRITE`: Write mode
-  - `CREATE`: Create mode
+**Reference counters.** Each block counts the versions that use it. Rolling back lowers the counters of the deleted versions. A block that reaches zero stays on disk until `garbage_collect()` frees it.
 
-### Data Structures
+**Allocation.** Free space is kept as runs of contiguous blocks. A write takes the smallest run where all its new blocks fit, or several runs if none is large enough. Space is reserved before the file changes, so a write that does not fit leaves everything as it was.
 
-- `Block`: Represents a data block in the file system
-- `VersionInfo`: Stores information about file versions
-- `Inode`: Represents file metadata
-- `FileStatus`: Current status of a file
+**Disk image.** The image holds the files, their versions and the blocks in use, and ends with a checksum. Counters are rebuilt from the block maps when it is opened. Images made by the first release stored raw memory and cannot be opened.
 
-## Internal Implementation
+## Constants and Types
 
-### Copy-on-Write (COW) Mechanism
-
-The COWFS system implements the Copy-on-Write principle as follows:
-
-1. **Initial write**: When a file is created for the first time, blocks are allocated to store its data.
-
-2. **Subsequent writes**: When a file is modified:
-   - Modified parts (deltas) are detected between the previous version and the new one
-   - New blocks are created only to store the modified data
-   - Unmodified blocks are shared with previous versions through reference counters
-   - A record is created in the version history with metadata about the changes
-
-3. **Shared references**: Each block has a reference counter that indicates how many versions use it. When a counter reaches zero, the block can be freed by the garbage collector.
-
-### Storage Optimization
-
-The system employs several techniques to minimize memory usage:
-
-1. **Delta detection**: Only differences between consecutive versions are stored.
-2. **Block sharing**: Unmodified blocks are shared between versions.
-3. **Garbage collection**: Blocks no longer in use are periodically freed.
-4. **Block-based memory management**: A memory allocation system based on fixed-size blocks is used.
-5. **Best-fit algorithm**: For block allocation, an algorithm that minimizes fragmentation is used.
-
-### Internal Structures
-
-#### Free Block List
-The system maintains a linked list of free blocks that is managed with the following operations:
-- Merging contiguous blocks (`merge_free_blocks`)
-- Splitting blocks to fit specific sizes (`split_free_block`)
-- Finding the best-fit block according to required size (`find_best_fit`)
+- `BLOCK_SIZE`: 4096 bytes, the default block size. The terminal interface uses 64 so that short texts span several blocks.
+- `MAX_FILENAME_LENGTH`: 255 bytes
+- `MAX_FILES`: 1024
+- `NO_BLOCK`: marks the absence of a block, since index 0 is valid
+- `fd_t`: file descriptor (`int32_t`)
+- `FileMode`: `READ`, `WRITE`, `CREATE`
+- `VersionInfo`: number, size, timestamp, changed range, parent version, blocks and their lengths
+- `FileStatus`: current size and version, and whether this descriptor has changed the file
 
 ## Public API
+
+The library keeps its original names: the header is `cowfs.hpp` and the namespace is `cowfs`.
 
 ### Main Functions
 
 #### Constructor
 
 ```cpp
-COWFileSystem(const std::string& disk_path, size_t disk_size)
+COWFileSystem(const std::string& disk_path, size_t disk_size, size_t block_size = BLOCK_SIZE)
 ```
 
-Initializes the file system at the specified path with the indicated size.
+Opens the disk image at the specified path, or creates it with the indicated size. Throws `std::invalid_argument` if the disk cannot hold one block, and `std::runtime_error` if the image cannot be read, is damaged, or was created with other sizes. An image that cannot be opened is never overwritten.
 
 - **Parameters**:
   - `disk_path`: Path of the file representing the disk
   - `disk_size`: Total disk size in bytes
+  - `block_size`: Size of each block in bytes (4096 by default)
 
 #### Destructor
 
@@ -101,7 +74,7 @@ Frees resources and saves the current state to disk.
 fd_t create(const std::string& filename)
 ```
 
-Creates a new file in the system.
+Creates a new, empty file and opens it for writing.
 
 - **Parameters**:
   - `filename`: Name of the file to create
@@ -117,7 +90,7 @@ Opens an existing file in the system.
 
 - **Parameters**:
   - `filename`: Name of the file to open
-  - `mode`: Opening mode (READ, WRITE, CREATE)
+  - `mode`: Opening mode (`READ`, `WRITE`, or `CREATE`, which writes and creates the file if it is missing)
 - **Return**: Descriptor of the opened file, or -1 on error
 
 ##### Read from a File
@@ -126,7 +99,7 @@ Opens an existing file in the system.
 ssize_t read(fd_t fd, void* buffer, size_t size)
 ```
 
-Reads data from an open file.
+Reads from the current version, continuing where the last read ended.
 
 - **Parameters**:
   - `fd`: File descriptor
@@ -140,7 +113,7 @@ Reads data from an open file.
 ssize_t write(fd_t fd, const void* buffer, size_t size)
 ```
 
-Writes data to an open file, creating a new version.
+Replaces the whole content of the file, creating a new version. Writing the same content again creates nothing. If the disk is full the file is left as it was.
 
 - **Parameters**:
   - `fd`: File descriptor
@@ -159,6 +132,14 @@ Closes an open file.
 - **Parameters**:
   - `fd`: Descriptor of the file to close
 - **Return**: 0 if closed correctly, -1 on error
+
+##### Remove a File
+
+```cpp
+bool remove(const std::string& filename)
+```
+
+Deletes a file and its history. Fails if the file is open.
 
 #### Version Management
 
@@ -192,7 +173,7 @@ Gets the total number of versions of a file.
 bool revert_to_version(fd_t fd, size_t version)
 ```
 
-Temporarily reverts to a previous version without deleting more recent versions.
+Makes a previous version the current one without deleting more recent versions. The next write starts from it and is added at the end of the history. Needs a descriptor opened for writing.
 
 - **Parameters**:
   - `fd`: File descriptor
@@ -205,12 +186,28 @@ Temporarily reverts to a previous version without deleting more recent versions.
 bool rollback_to_version(fd_t fd, size_t version_number)
 ```
 
-Permanently reverts to a previous version, deleting all subsequent versions.
+Permanently reverts to a previous version, deleting all subsequent versions. Needs a descriptor opened for writing.
 
 - **Parameters**:
   - `fd`: File descriptor
   - `version_number`: Version number to rollback to
 - **Return**: true if rollback was successful, false on error
+
+##### Read Any Version
+
+```cpp
+bool read_version(fd_t fd, size_t version, std::vector<uint8_t>& data)
+```
+
+Reads a version without changing the current one.
+
+##### Preview a Write
+
+```cpp
+VersionInfo preview_write(fd_t fd, size_t base, const void* buffer, size_t size)
+```
+
+Returns the block map that writing over version `base` would produce, without writing. Blocks that would be copied appear as `NO_BLOCK`.
 
 #### File System Operations
 
@@ -258,7 +255,7 @@ Gets the current status of a file.
 size_t get_total_memory_usage()
 ```
 
-Calculates and returns the total memory usage of the file system.
+Returns the space taken by blocks, including those waiting for the garbage collector.
 
 - **Return**: Total memory usage in bytes
 
@@ -268,44 +265,30 @@ Calculates and returns the total memory usage of the file system.
 void garbage_collect()
 ```
 
-Executes the garbage collector to free unused blocks.
+Frees the blocks that no version uses. It also runs by itself when a write needs the space.
 
-## Tips for Efficient Usage
+##### Inspect Blocks
 
-1. **Proper file closure**: Always close files after using them to ensure changes are saved correctly.
+```cpp
+size_t get_block_size()
+const std::vector<Block>& get_blocks()
+```
 
-2. **Version management**: Perform `rollback_to_version` only when necessary, as it permanently deletes subsequent versions.
+Each `Block` reports whether it is in use and how many versions reference it.
 
-3. **Using garbage collection**: Run `garbage_collect()` periodically when the system is not under intense load to free resources.
+##### Save
 
-4. **Write sizes**: Try to group small modifications into larger write operations to minimize fragmentation.
+```cpp
+bool sync()
+```
 
-5. **Available memory**: Monitor memory usage with `get_total_memory_usage()` to avoid exhausting it.
-
-## Advanced Implementation
-
-### Rollback Procedure
-
-The process of rolling back to a previous version involves:
-
-1. Verify that the requested version exists
-2. Delete all versions subsequent to the requested one
-3. Decrement reference counters of blocks exclusive to deleted versions
-4. Update file metadata to reflect the state of the selected version
-
-### Garbage Collection
-
-The garbage collector algorithm:
-
-1. Identifies all blocks currently in use
-2. Marks as free blocks with reference counter equal to zero
-3. Combines contiguous free blocks to reduce fragmentation
-4. Updates the free block list
+Saves the disk image. The destructor also does it. The image is written to a temporary file and then renamed, so a failed save keeps the previous one.
 
 ## Basic Usage Example
 
 ```cpp
 #include "cowfs.hpp"
+#include <cstring>
 #include <iostream>
 
 int main() {
@@ -341,15 +324,9 @@ int main() {
 }
 ```
 
-## Performance Considerations
- 
-- The system is optimized to minimize storage usage through delta detection between versions.
-- Garbage collection should be run periodically to free unused blocks.
-- Write operations are more expensive than read operations due to the creation of new versions.
-
 ## Limitations
 
-- Maximum file size limited by total disk size.
-- Maximum number of files defined by the MAX_FILES constant (1024).
-- Not recommended for systems with high write concurrency.
-- Not recommended for file versions larger than 4096 bytes.
+- A file, with all its versions, must fit on the disk.
+- `write` always replaces the complete content.
+- `sync` rewrites the whole image, so it suits small disks.
+- It is not safe to use one `COWFileSystem` from several threads at once.
