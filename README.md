@@ -1,6 +1,16 @@
 # Kairon
 
+```
+██    ██    ████    ██  ██████      ████    ██      ██
+██  ██    ██    ██  ██  ██    ██  ██    ██  ████    ██
+████      ████████  ██  ██████    ██    ██  ██  ██  ██
+██  ██    ██    ██  ██  ██  ██    ██    ██  ██    ████
+██    ██  ██    ██  ██  ██    ██    ████    ██      ██
+```
+
 A copy-on-write file system in C++17, with a terminal interface that shows what happens to every block.
+
+**New here? Run `make run` and choose "Take the one minute tour".** It walks you through a sample file: you look at its versions, change a word, save it, and see which blocks were written and which were reused. Type `/tour` at any time to repeat it.
 
 Each time a file is saved Kairon keeps the previous version. The new version reuses the blocks that did not change and copies only the ones that did.
 
@@ -48,6 +58,7 @@ The disk is saved in `kairon.img`. Use `make run DISK=other.img` for a different
 | `/rollback 2` | Go back to version 2 and delete the later ones |
 | `/gc` | Free the blocks no version uses |
 | `/new`, `/open`, `/delete` | Manage files |
+| `/tour` | Learn how it works in one minute |
 
 Pink blocks are the ones the selected version had to write. Blue ones are reused from the version it came from. The mouse works too. Point at a block to see which versions use it.
 
