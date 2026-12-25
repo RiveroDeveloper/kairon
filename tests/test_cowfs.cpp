@@ -50,6 +50,19 @@ std::vector<VersionInfo> history(COWFileSystem& fs, const std::string& name) {
     return versions;
 }
 
+bool change(COWFileSystem& fs, const std::string& name, size_t version, bool rollback) {
+    const fd_t fd = fs.open(name, FileMode::WRITE);
+    const bool ok = rollback ? fs.rollback_to_version(fd, version) : fs.revert_to_version(fd, version);
+    fs.close(fd);
+    return ok;
+}
+
+size_t orphans(const COWFileSystem& fs) {
+    size_t total = 0;
+    for (const auto& b : fs.get_blocks()) total += b.is_used && b.ref_count == 0;
+    return total;
+}
+
 // Los contadores deben coincidir siempre con los mapas de las versiones.
 bool consistent(COWFileSystem& fs) {
     std::vector<size_t> refs(fs.get_blocks().size(), 0);
@@ -152,6 +165,59 @@ void reports_deltas() {
     CHECK(delta("aaXYgh") == std::make_pair(size_t{1}, size_t{1}));
 }
 
+void reverts_without_losing_versions() {
+    COWFileSystem fs(DISK, 32 * 8, 8);
+    for (const char* text : {"one", "two", "three"}) save(fs, "a", text);
+    CHECK(change(fs, "a", 1, false));
+    CHECK(load(fs, "a") == "one");
+    CHECK(history(fs, "a").size() == 3);
+    CHECK(save(fs, "a", "four"));
+    CHECK(history(fs, "a").back().version_number == 4);
+    CHECK(history(fs, "a").back().prev_version == 1);
+    CHECK(load(fs, "a", 3) == "three");
+    CHECK(!change(fs, "a", 0, false) && !change(fs, "a", 9, false));
+
+    const fd_t reader = fs.open("a", FileMode::READ);
+    CHECK(!fs.revert_to_version(reader, 1) && !fs.rollback_to_version(reader, 1));
+    CHECK(!fs.get_file_status(reader).is_modified);
+    fs.close(reader);
+    CHECK(consistent(fs));
+}
+
+void rolls_back_and_collects() {
+    COWFileSystem fs(DISK, 32 * 8, 8);
+    save(fs, "a", "AAAAAAAABBBBBBBB");
+    save(fs, "a", "AAAAAAAACCCCCCCC");
+    save(fs, "a", "AAAAAAAADDDDDDDD");
+    CHECK(change(fs, "a", 1, true));
+    CHECK(load(fs, "a") == "AAAAAAAABBBBBBBB");
+    CHECK(history(fs, "a").size() == 1);
+    CHECK(fs.get_blocks()[history(fs, "a")[0].blocks[0]].ref_count == 1);
+    CHECK(orphans(fs) == 2 && fs.get_total_memory_usage() == 4 * 8);
+    fs.garbage_collect();
+    CHECK(orphans(fs) == 0 && fs.get_total_memory_usage() == 2 * 8);
+    CHECK(load(fs, "a") == "AAAAAAAABBBBBBBB");
+    fs.garbage_collect();  // Repetirla no debe duplicar bloques libres
+    save(fs, "b", std::string(30 * 8, 'b'));
+    CHECK(load(fs, "b") == std::string(30 * 8, 'b'));
+    CHECK(load(fs, "a") == "AAAAAAAABBBBBBBB");
+    CHECK(consistent(fs));
+}
+
+void handles_a_full_disk() {
+    COWFileSystem fs(DISK, 4 * 8, 8);
+    CHECK(save(fs, "a", "AAAAAAAABBBBBBBB"));
+    CHECK(!save(fs, "a", "XXXXXXXXYYYYYYYYZZZZZZZZ"));
+    CHECK(load(fs, "a") == "AAAAAAAABBBBBBBB" && history(fs, "a").size() == 1);
+    CHECK(fs.get_total_memory_usage() == 2 * 8);
+    CHECK(!save(fs, "b", std::string(33, 'x')));
+    CHECK(save(fs, "a", "CCCCCCCCDDDDDDDD"));
+    CHECK(change(fs, "a", 1, true));
+    CHECK(save(fs, "a", "EEEEEEEEFFFFFFFF"));  // Recolecta sola al faltar espacio
+    CHECK(load(fs, "a") == "EEEEEEEEFFFFFFFF" && load(fs, "a", 1) == "AAAAAAAABBBBBBBB");
+    CHECK(consistent(fs));
+}
+
 }  // namespace
 
 int main() {
@@ -160,6 +226,9 @@ int main() {
         {"copies only changed blocks", copies_only_changed_blocks},
         {"insertions copy only their block", insertions_copy_only_their_block},
         {"reports deltas", reports_deltas},
+        {"reverts without losing versions", reverts_without_losing_versions},
+        {"rolls back and collects", rolls_back_and_collects},
+        {"handles a full disk", handles_a_full_disk},
     };
     std::cerr.setstate(std::ios::failbit);  // Los errores provocados no ensucian la salida
     for (const auto& [name, test] : tests) {
