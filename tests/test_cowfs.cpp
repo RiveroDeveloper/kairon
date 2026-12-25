@@ -2,8 +2,13 @@
 #include "../cowfs.hpp"
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
 #include <iostream>
+#include <iterator>
 #include <string>
+#include <stdexcept>
 
 using namespace cowfs;
 
@@ -84,6 +89,24 @@ bool consistent(COWFileSystem& fs) {
         if (b.ref_count != refs[i] || (refs[i] > 0 && !b.is_used)) return false;
     }
     return true;
+}
+
+template <typename Error>
+bool throws(const std::function<void()>& action) {
+    try {
+        action();
+    } catch (const Error&) {
+        return true;
+    }
+    return false;
+}
+
+std::string slurp(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+void spit(const std::string& path, const std::string& bytes) {
+    std::ofstream(path, std::ios::binary) << bytes;
 }
 
 // ----------------------------------------------------------------------------
@@ -255,6 +278,52 @@ void respects_the_file_limit() {
     CHECK(fs.remove("f7") && save(fs, "extra", "ok") && load(fs, "extra") == "ok");
 }
 
+void survives_a_restart() {
+    {
+        COWFileSystem fs(DISK, 32 * 8, 8);
+        save(fs, "a", "AAAAAAAABBBBBBBB");
+        save(fs, "a", "AAAAAAAACCCCCCCC");
+        save(fs, "a", "AAAAAAAADDDDDDDD");
+        change(fs, "a", 2, true);
+        change(fs, "a", 1, false);
+        save(fs, "b", std::string("\0\x01\xff", 3));
+        fs.close(fs.create("empty"));
+    }
+    COWFileSystem fs(DISK, 32 * 8, 8);
+    CHECK(load(fs, "a") == "AAAAAAAABBBBBBBB" && load(fs, "a", 2) == "AAAAAAAACCCCCCCC");
+    CHECK(load(fs, "b") == std::string("\0\x01\xff", 3) && load(fs, "empty").empty());
+    CHECK(orphans(fs) == 0 && fs.get_total_memory_usage() == 4 * 8);
+    CHECK(save(fs, "c", std::string(28 * 8, 'c')) && !save(fs, "d", "d"));
+    CHECK(load(fs, "a", 2) == "AAAAAAAACCCCCCCC" && consistent(fs));
+}
+
+void rejects_bad_images() {
+    {
+        COWFileSystem fs(DISK, 32 * 8, 8);
+        save(fs, "a", "AAAAAAAABBBBBBBB");
+        save(fs, "a", "AAAAAAAACCCCCCCC");
+    }
+    const std::string good = slurp(DISK);
+    const auto opens = [] { COWFileSystem fs(DISK, 32 * 8, 8); };
+    CHECK(throws<std::runtime_error>([] { COWFileSystem fs(DISK, 64 * 8, 8); }));
+    CHECK(throws<std::invalid_argument>([] { COWFileSystem fs(DISK, 7, 8); }));
+    CHECK(throws<std::invalid_argument>([] { COWFileSystem fs(DISK, 7, 0); }));
+    CHECK(throws<std::runtime_error>([] { COWFileSystem fs("missing-dir/disk", 64, 8); }));
+    for (size_t i = 0; i < good.size(); ++i) {
+        std::string bad = good;
+        bad[i] = static_cast<char>(bad[i] ^ 0x41);
+        spit(DISK, bad);
+        if (!throws<std::runtime_error>(opens)) { CHECK(!"accepted a damaged image"); break; }
+        spit(DISK, good.substr(0, i));
+        if (i > 0 && !throws<std::runtime_error>(opens)) { CHECK(!"accepted a truncated image"); break; }
+    }
+    // Una imagen que no se puede abrir nunca se sobrescribe.
+    spit(DISK, "not a disk");
+    CHECK(throws<std::runtime_error>(opens) && slurp(DISK) == "not a disk");
+    spit(DISK, good);
+    CHECK(!throws<std::runtime_error>(opens));
+}
+
 }  // namespace
 
 int main() {
@@ -268,6 +337,8 @@ int main() {
         {"handles a full disk", handles_a_full_disk},
         {"validates names and descriptors", validates_names_and_descriptors},
         {"respects the file limit", respects_the_file_limit},
+        {"survives a restart", survives_a_restart},
+        {"rejects bad images", rejects_bad_images},
     };
     std::cerr.setstate(std::ios::failbit);  // Los errores provocados no ensucian la salida
     for (const auto& [name, test] : tests) {
