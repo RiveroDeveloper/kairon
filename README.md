@@ -27,14 +27,12 @@ A long bar is one block shared by several versions, so it is stored only once. T
 It needs Linux or WSL on x86-64, `make`, `curl` and a C++17 compiler. The terminal interface uses [FTXUI](https://github.com/ArthurSonzogni/FTXUI) (MIT). `make` downloads the prebuilt 0.7 MB release into `build/` and checks its SHA-256. The library itself has no dependencies.
 
 ```sh
+git clone https://github.com/RiveroDeveloper/kairon.git
+cd kairon
 make run
 ```
 
-From PowerShell, inside this folder:
-
-```powershell
-wsl make run
-```
+On Windows, run the last step from PowerShell as `wsl make run`.
 
 The disk is saved in `kairon.img`. Use `make run DISK=other.img` for a different one, or `build/kairon --help` for the number and size of blocks. A new disk starts with two sample files.
 
@@ -47,6 +45,7 @@ The disk is saved in `kairon.img`. Use `make run DISK=other.img` for a different
 | `Ctrl+S` / `Esc` | Save or discard the edit |
 | `Tab` | Next file |
 | `/` | Show the commands |
+| `Ctrl+C` | Quit |
 
 | Command | Action |
 |---|---|
@@ -56,7 +55,7 @@ The disk is saved in `kairon.img`. Use `make run DISK=other.img` for a different
 | `/new`, `/open`, `/delete` | Manage files |
 | `/tour` | Learn how it works in one minute |
 
-Pink blocks are the ones the selected version had to write. Blue ones are reused from the version it came from. The mouse works too. Point at a block to see which versions use it.
+The mouse works too. Point at a block to see which versions use it.
 
 ### Tests
 
