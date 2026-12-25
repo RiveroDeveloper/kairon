@@ -80,6 +80,12 @@ const std::vector<Command> COMMANDS = {
     {"quit", "", "Save the disk and exit"},
 };
 
+struct Hit {
+    ui::Box box;
+    enum Kind { VERSION, BLOCK, FILE } kind;
+    size_t value;
+};
+
 std::string plural(size_t n, const std::string& word) {
     return std::to_string(n) + " " + word + (n == 1 ? "" : "s");
 }
@@ -511,6 +517,8 @@ private:
 // --------------------------------------------------------------------- Dibujo
 
 struct Shared {  // Lo que comparten el dibujo y los eventos
+    std::vector<Hit> hits;
+    size_t hover = NO_BLOCK;
     size_t rollback_target = 0;  // Vista previa de /rollback
     int scroll = 0;
     int max_scroll = 0;
@@ -680,6 +688,8 @@ private:
         const float end = x_of(to) - 1;  // Deja una columna de aire
         const int x1 = t < 1 ? static_cast<int>(std::floor(end)) : static_cast<int>(std::lround(end));
         if (x1 <= x0) return;
+        const bool hovered = piece.block != NO_BLOCK && piece.block == shared.hover;
+        if (hovered) color = mix(color, WHITE, 0.14f);
 
         const auto shade = [&](int x, int line) {
             // Reflejo suave: más claro arriba y a la izquierda.
@@ -725,6 +735,9 @@ private:
             const bool leaving = shared.rollback_target && (static_cast<float>(at) - x_of(0)) / column >= static_cast<float>(shared.rollback_target);
             text(at, top, label, mix(mix(color, INK, 0.6f * std::clamp(ink, 0.f, 1.f)), BASE, leaving ? 0.6f : 0.f));
         }
+        if (piece.block != NO_BLOCK && t >= 1) {
+            shared.hits.push_back({{x0, x1 - 1, top, top + stride - 1}, Hit::BLOCK, piece.block});
+        }
     }
 
     void draw_headers() {
@@ -749,6 +762,7 @@ private:
             std::string note = parent == 0 ? (draft ? "not saved" : "first save") : std::to_string(s.copied_count(c)) + " changed";
             if (parent && parent != c) note += ", from v" + std::to_string(parent);
             text(x, y + 1, note, chosen ? SOFT : FAINT, false, room);
+            if (!draft) shared.hits.insert(shared.hits.begin(), {{x - 1, x + static_cast<int>(column) - 2, y, map_bottom}, Hit::VERSION, c + 1});
         }
         if (shared.max_scroll > 0) {
             const std::string more = shared.scroll < shared.max_scroll ? "↓ more blocks below" : "↑ more blocks above";
@@ -757,6 +771,24 @@ private:
     }
 
     void draw_info(int y) {
+        if (shared.hover != NO_BLOCK && shared.hover < s.blocks().size()) {
+            const Block& block = s.blocks()[shared.hover];
+            std::string line = "Block " + std::to_string(shared.hover) + ". ";
+            if (!block.is_used) line += "Free";
+            else if (block.ref_count == 0) line += "No version uses it, /gc will free it";
+            else {
+                line += "Used by";
+                for (const auto& file : s.files) {
+                    std::string versions;
+                    for (const auto& v : file.versions) {
+                        if (std::count(v.blocks.begin(), v.blocks.end(), shared.hover)) versions += " v" + std::to_string(v.version_number);
+                    }
+                    if (!versions.empty()) line += versions + " of " + file.name;
+                }
+            }
+            text(left, y, line, INK, false, width);
+            return;
+        }
         if (s.columns() == 0) return;
         const size_t c = s.selected_column();
         const size_t copied = s.copied_count(c), reused = s.column(c).blocks.size() - copied;
@@ -804,6 +836,7 @@ private:
             } else if (t < 0.8f && (old.is_used != block.is_used || old.ref_count != block.ref_count)) {
                 block = old;
             }
+            shared.hits.push_back({{cx, cx + 1, cy, cy}, Hit::BLOCK, i});
             auto& cell = screen->CellAt(cx, cy);
             Rgb ground = BASE, ink = LINE;
             std::string glyph = "·";
@@ -820,6 +853,7 @@ private:
                 }
                 glyph = block.ref_count > 9 ? "+" : std::to_string(block.ref_count);
             }
+            if (i == shared.hover) { ground = mix(ground, WHITE, 0.3f); ink = WHITE; }
             cell.background_color = paint(ground);
             put(cx, cy, glyph, ink);
         }
@@ -891,6 +925,7 @@ public:
         // FTXUI rebaja los colores cuando la terminal responde quién es.
         if (true_color) Terminal::SetColorSupport(Terminal::Color::TrueColor);
         focus = s.editing ? 1 : 0;
+        shared.hits.clear();
         const auto size = Terminal::Size();
         const auto ink = [](Rgb c) { return color(paint(c)); };
         if (size.dimx < 60 || size.dimy < 22) {
@@ -899,10 +934,11 @@ public:
         shared.rollback_target = preview_target();
 
         Elements tabs{text("  "), text("kairon") | bold | ink(INK), text("   ")};
+        boxes.assign(s.files.size(), Box{});
         for (size_t i = 0; i < s.files.size(); ++i) {
             const bool open = i == s.active;
             tabs.push_back(text(" " + s.files[i].name + " ") | ink(open ? INK : FAINT) |
-                           bgcolor(paint(open ? PANE : BASE)));
+                           bgcolor(paint(open ? PANE : BASE)) | reflect(boxes[i]));
         }
         Element stage = std::make_shared<Stage>(s, shared);
         if (s.editing) {
@@ -950,7 +986,7 @@ public:
 
     bool OnEvent(ui::Event event) override {
         using ui::Event;
-        if (event.is_mouse()) return true;
+        if (event.is_mouse()) return on_mouse(event);
         if (event == Event::CtrlC) { exit(); return true; }
         if (event.is_character() || event == Event::Return) s.message.clear();
 
@@ -958,6 +994,7 @@ public:
             if (event == Event::Escape) { s.cancel_edit(); return true; }
             if (event == Event::CtrlS) {
                 s.save_edit();
+                shared.hover = NO_BLOCK;
                 return true;
             }
             return ComponentBase::OnEvent(event);
@@ -1007,6 +1044,7 @@ private:
     }
     void submit(const std::string& text) {
         set_line("");
+        shared.hover = NO_BLOCK;
         if (!s.run(text)) exit();
         if (s.editing) draft_cursor = 0;
     }
@@ -1031,10 +1069,39 @@ private:
         return line.rfind(start, 0) == 0 ? s.version_argument(line.substr(start.size())) : 0;
     }
 
+    bool on_mouse(ui::Event& event) {
+        const auto& mouse = event.mouse();
+        if (mouse.button == ui::Mouse::WheelUp || mouse.button == ui::Mouse::WheelDown) {
+            if (s.editing) return ComponentBase::OnEvent(event);
+            shared.scroll += mouse.button == ui::Mouse::WheelUp ? -1 : 1;
+            return true;
+        }
+        size_t hover = NO_BLOCK;
+        const bool click = mouse.button == ui::Mouse::Left && mouse.motion == ui::Mouse::Pressed;
+        size_t version = 0;
+        if (matches().empty()) {
+            for (const auto& hit : shared.hits) {
+                if (!hit.box.Contain(mouse.x, mouse.y)) continue;
+                if (hit.kind == Hit::BLOCK) hover = hit.value;
+                if (hit.kind == Hit::VERSION) version = hit.value;
+            }
+        }
+        shared.hover = hover;
+        if (click && !s.editing) {
+            for (size_t i = 0; i < boxes.size(); ++i) {
+                if (boxes[i].Contain(mouse.x, mouse.y)) s.switch_file(i);
+            }
+            if (version) s.select(version);
+        }
+        if (s.editing) ComponentBase::OnEvent(event);
+        return true;
+    }
+
     Session& s;
     std::function<void()> exit;
     bool true_color;
     Shared shared;
+    std::vector<ui::Box> boxes;
     ui::Component prompt, editor;
     std::string line;
     int line_cursor = 0, draft_cursor = 0, focus = 0;
