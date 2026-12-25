@@ -27,6 +27,14 @@ bool valid_filename(const std::string& name) {
            name.find('\0') == std::string::npos;
 }
 
+uint64_t checksum(const char* bytes, size_t size) {  // FNV-1a
+    uint64_t hash = 14695981039346656037ULL;
+    for (size_t i = 0; i < size; ++i) {
+        hash = (hash ^ static_cast<uint8_t>(bytes[i])) * 1099511628211ULL;
+    }
+    return hash;
+}
+
 void put_number(std::string& out, uint64_t value) {  // Little-endian, 8 bytes
     for (int i = 0; i < 8; ++i) out.push_back(static_cast<char>((value >> (8 * i)) & 0xFF));
 }
@@ -134,14 +142,19 @@ std::string COWFileSystem::serialize() const {
     for (size_t i = 0; i < blocks.size(); ++i) {
         if (blocks[i].ref_count > 0) out.append(reinterpret_cast<const char*>(block_data(i)), block_size);
     }
+    put_number(out, checksum(out.data(), out.size()));
     return out;
 }
 
 void COWFileSystem::load(const std::string& image) {
-    if (image.compare(0, MAGIC.size(), MAGIC) != 0) {
+    if (image.size() < MAGIC.size() + 8 || image.compare(0, MAGIC.size(), MAGIC) != 0) {
         throw std::runtime_error("Not a Kairon disk image: " + disk_path);
     }
-    Reader in(image.data() + MAGIC.size(), image.size() - MAGIC.size());
+    const size_t body = image.size() - 8;
+    Reader tail(image.data() + body, 8);
+    Reader::require(tail.number() == checksum(image.data(), body));
+
+    Reader in(image.data() + MAGIC.size(), body - MAGIC.size());
     if (in.number() != block_size || in.number() != blocks.size()) {
         throw std::runtime_error("Disk image was created with a different size: " + disk_path);
     }
