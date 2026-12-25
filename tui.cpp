@@ -74,6 +74,9 @@ const std::vector<Command> COMMANDS = {
     {"use", "[version]", "Go back to a version, keep the newer ones"},
     {"rollback", "[version]", "Go back to a version, delete the newer ones"},
     {"gc", "", "Clean up blocks that no version uses"},
+    {"new", "<name>", "Create a file"},
+    {"open", "<name>", "Switch to another file"},
+    {"delete", "<name>", "Delete a file and its history"},
     {"quit", "", "Save the disk and exit"},
 };
 
@@ -166,7 +169,7 @@ public:
         fade_in = true;
     }
     void edit() {
-        if (!has_file()) { say("There is no file to edit", true); return; }
+        if (!has_file()) { say("Create a file first: /new notes.txt", true); return; }
         begin();
         draft = selected ? file().contents[selected - 1] : "";
         draft_base = selected;
@@ -222,6 +225,9 @@ public:
         if (name == "edit") edit();
         else if (name == "use" || name == "rollback") go_back(name == "rollback", argument);
         else if (name == "gc") collect();
+        else if (name == "new") create(argument);
+        else if (name == "open") open(argument);
+        else if (name == "delete") erase(argument);
         else say("Unknown command. Type / to see them all", true);
         return true;
     }
@@ -404,6 +410,41 @@ private:
         finish();
         say(loose ? "Freed " + plural(loose, "block") : "Every block is in use, nothing to free");
     }
+    void create(const std::string& name) {
+        if (name.empty()) { say("Give the file a name: /new notes.txt", true); return; }
+        for (const char c : name) {
+            if (static_cast<unsigned char>(c) < 0x20) { say("Invalid filename", true); return; }
+        }
+        begin();
+        const fd_t fd = fs.create(name);
+        if (fd < 0) { fail(); return; }
+        fs.close(fd);
+        store();
+        for (size_t i = 0; i < files.size(); ++i) {
+            if (files[i].name == name) active = i;
+        }
+        selected = 0;
+        edit();
+        before.clear();
+    }
+    void open(const std::string& name) {
+        for (size_t i = 0; i < files.size(); ++i) {
+            if (files[i].name == name) { switch_file(i); return; }
+        }
+        say(name.empty() ? "Which file? /open notes.txt" : "File not found: " + name, true);
+    }
+    void erase(const std::string& name) {
+        if (name.empty()) { say("Which file? /delete notes.txt", true); return; }
+        begin();
+        if (!fs.remove(name)) { say("File not found: " + name, true); return; }
+        const bool was_open = file().name == name;
+        store();
+        if (was_open) selected = file().current;
+        finish();
+        const size_t loose = orphans();
+        say("Deleted " + name + (loose ? ". Run /gc to free " + plural(loose, "block") : ""));
+    }
+
 public:
     size_t orphans() const {
         return static_cast<size_t>(std::count_if(shown_blocks.begin(), shown_blocks.end(),
@@ -683,7 +724,7 @@ private:
     void draw_headers() {
         const int y = header_top;
         if (s.columns() == 0) {
-            text(left, map_top, s.has_file() ? "This file is empty. Press Enter to write in it." : "The disk is empty.", SOFT);
+            text(left, map_top, s.has_file() ? "This file is empty. Press Enter to write in it." : "The disk is empty. Type /new and a name to create a file.", SOFT);
             return;
         }
         for (size_t c = 0; c < s.columns(); ++c) {
@@ -928,6 +969,7 @@ private:
     void complete(const Command& command) {
         std::string text = "/" + std::string(command.name);
         if (command.argument[0]) text += " ";
+        if (std::string(command.name) == "delete") text += s.file().name;
         set_line(text);
     }
     void submit(const std::string& text) {
