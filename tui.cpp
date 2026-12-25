@@ -511,6 +511,7 @@ private:
 // --------------------------------------------------------------------- Dibujo
 
 struct Shared {  // Lo que comparten el dibujo y los eventos
+    size_t rollback_target = 0;  // Vista previa de /rollback
     int scroll = 0;
     int max_scroll = 0;
     float width_from = 0, width_to = 0, offset_from = 0, offset_to = 0;
@@ -684,6 +685,8 @@ private:
             // Reflejo suave: más claro arriba y a la izquierda.
             const float across = static_cast<float>(x - x0) / static_cast<float>(std::max(1, x1 - x0));
             Rgb c = mix(color, WHITE, 0.07f * (1 - across) + (line == 0 ? 0.03f : 0.f));
+            const float at = (static_cast<float>(x) - x_of(0)) / column;
+            if (shared.rollback_target && at >= static_cast<float>(shared.rollback_target)) c = mix(c, BASE, 0.72f);
             return c;
         };
         const int lines = std::max(1, stride - 1);
@@ -712,12 +715,15 @@ private:
         for (int line = 0; line < lines; ++line) {
             const int room = std::min(x1 - 1, left + width - 1) - start - (line == 0 ? label_width : 0);
             for (int i = 0; i < room && next < letters.size(); ++i, ++next) {
-                put(start + i, top + line, letters[next], ink_color);
+                const float at = (static_cast<float>(start + i) - x_of(0)) / column;
+                const bool leaving = shared.rollback_target && at >= static_cast<float>(shared.rollback_target);
+                put(start + i, top + line, letters[next], leaving ? mix(ink_color, BASE, 0.6f) : ink_color);
             }
         }
         if (!label.empty() && inner > label_width + 4) {
             const int at = std::min(x1, left + width) - label_width;
-            text(at, top, label, mix(color, INK, 0.6f * std::clamp(ink, 0.f, 1.f)));
+            const bool leaving = shared.rollback_target && (static_cast<float>(at) - x_of(0)) / column >= static_cast<float>(shared.rollback_target);
+            text(at, top, label, mix(mix(color, INK, 0.6f * std::clamp(ink, 0.f, 1.f)), BASE, leaving ? 0.6f : 0.f));
         }
     }
 
@@ -734,9 +740,11 @@ private:
             const bool draft = c == s.file().versions.size();
             const bool chosen = c == s.selected_column();
             Rgb color = chosen ? INK : SOFT;
+            if (shared.rollback_target && c + 1 > shared.rollback_target) color = mix(color, BASE, 0.6f);
             const std::string title = draft ? "draft" : "v" + std::to_string(c + 1);
             const int end = text(x, y, title, color, chosen, room);
-            if (!draft && s.file().current == c + 1) text(end + 1, y, "current", mix(COPIED, WHITE, 0.35f), false, room - static_cast<int>(title.size()) - 1);
+            const bool leaving = shared.rollback_target && c + 1 > shared.rollback_target;
+            if (!draft && s.file().current == c + 1) text(end + 1, y, "current", mix(mix(COPIED, WHITE, 0.35f), BASE, leaving ? 0.6f : 0.f), false, room - static_cast<int>(title.size()) - 1);
             const size_t parent = s.column(c).parent;
             std::string note = parent == 0 ? (draft ? "not saved" : "first save") : std::to_string(s.copied_count(c)) + " changed";
             if (parent && parent != c) note += ", from v" + std::to_string(parent);
@@ -888,6 +896,7 @@ public:
         if (size.dimx < 60 || size.dimy < 22) {
             return vbox({filler(), paragraph("Make the window a little larger, at least 60 by 22.") | ink(SOFT) | hcenter, filler()}) | bgcolor(paint(BASE)) | flex;
         }
+        shared.rollback_target = preview_target();
 
         Elements tabs{text("  "), text("kairon") | bold | ink(INK), text("   ")};
         for (size_t i = 0; i < s.files.size(); ++i) {
@@ -1015,6 +1024,13 @@ private:
         }
         return out;
     }
+    size_t preview_target() const {
+        const auto options = matches();
+        if (!options.empty()) return std::string(options[choice]->name) == "rollback" ? s.selected : 0;
+        const std::string start = "/rollback ";
+        return line.rfind(start, 0) == 0 ? s.version_argument(line.substr(start.size())) : 0;
+    }
+
     Session& s;
     std::function<void()> exit;
     bool true_color;
