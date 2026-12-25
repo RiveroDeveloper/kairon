@@ -113,7 +113,7 @@ std::vector<std::string> glyphs(const std::string& bytes) {
 class Session {
 public:
     Session(const std::string& disk, size_t disk_size, size_t block_size, bool animate)
-        : motion(animate), fs(disk, disk_size, block_size) {
+        : motion(animate), disk_path(disk), fs(disk, disk_size, block_size) {
         std::vector<std::string> names;
         fs.list_files(names);
         if (names.empty()) {
@@ -126,6 +126,7 @@ public:
     }
 
     // --- Consultas
+    const std::string& path() const { return disk_path; }
     bool has_file() const { return active < files.size(); }
     const FileView& file() const {
         static const FileView none;
@@ -166,6 +167,12 @@ public:
         begin();
         selected = version;
         finish();
+    }
+    void appear() {  // El mapa entra fundiéndose
+        settle();
+        before.clear();
+        finish();
+        fade_in = true;
     }
     void switch_file(size_t index) {
         if (editing || index >= files.size() || index == active) return;
@@ -514,6 +521,7 @@ private:
         void str(const std::string& value) { text.str(value); }
     };
 
+    std::string disk_path;
     COWFileSystem fs;
     ErrorCapture errors;
     std::vector<Block> shown_blocks;
@@ -921,6 +929,57 @@ private:
     int pane_from = 0, pane_to = 0;
 };
 
+// ------------------------------------------------------------------------ Logo
+
+// KAIRON en píxeles de dos celdas. Cada uno es un bloque: cae en rosa, como un dato
+// nuevo, y pasa a azul al quedar guardado. La I se queda como el único que cambió.
+const std::vector<std::string> LOGO = {
+    "#..#..##..I.###...##..#...#",
+    "#.#..#..#.I.#..#.#..#.##..#",
+    "##...####.I.###..#..#.#.#.#",
+    "#.#..#..#.I.#.#..#..#.#..##",
+    "#..#.#..#.I.#..#..##..#...#",
+};
+
+class Logo : public ui::Node {
+public:
+    explicit Logo(float seconds) : time(seconds) {}
+    static constexpr float LENGTH = 1.5f;
+    static constexpr int DROP = 4;  // Filas libres encima, para la caída
+
+    void ComputeRequirement() override {
+        requirement_.min_x = static_cast<int>(LOGO[0].size()) * 2;
+        requirement_.min_y = static_cast<int>(LOGO.size()) + DROP;
+    }
+    void Render(ui::Screen& screen) override {
+        constexpr Rgb stored{142, 149, 190};
+        const Rgb fresh = mix(COPIED, WHITE, 0.12f);
+        for (size_t row = 0; row < LOGO.size(); ++row) {
+            for (size_t x = 0; x < LOGO[row].size(); ++x) {
+                const char kind = LOGO[row][x];
+                if (kind == '.') continue;
+                // Caen de izquierda a derecha y de abajo arriba.
+                const float delay = static_cast<float>(x) * 0.026f + static_cast<float>(LOGO.size() - row) * 0.035f;
+                const float fall = std::clamp((time - delay) / 0.3f, 0.f, 1.f);
+                if (fall <= 0) continue;
+                const float settle = std::clamp((time - delay - 0.3f) / 0.3f, 0.f, 1.f);
+                const float landed = 1 - std::pow(1 - fall, 3.f);
+                Rgb color = kind == 'I' ? fresh : mix(fresh, stored, settle);
+                color = mix(mix(color, WHITE, 0.10f), mix(color, BASE, 0.22f), static_cast<float>(row) / 4.f);
+                color = mix(BASE, color, fall * 1.4f);
+                const int y = box_.y_min + DROP + static_cast<int>(row) - static_cast<int>(std::lround((1 - landed) * static_cast<float>(DROP)));
+                for (int side = 0; side < 2; ++side) {
+                    screen.CellAt(box_.x_min + static_cast<int>(x) * 2 + side, y).background_color = paint(color);
+                }
+            }
+        }
+        if (time < LENGTH) ui::animation::RequestAnimationFrame();
+    }
+
+private:
+    float time;
+};
+
 // ----------------------------------------------------------------- Aplicación
 
 class Interface : public ui::ComponentBase {
@@ -947,7 +1006,7 @@ public:
         };
         editor = ui::Input(text);
         Add(ui::Container::Tab({prompt, editor}, &focus));
-        if (s.is_new) tour = VERSIONS;
+        entry = s.is_new ? 1 : 0;  // Con un disco nuevo se propone el recorrido
     }
 
     ui::Element OnRender() override {
@@ -961,6 +1020,7 @@ public:
         if (size.dimx < 60 || size.dimy < 22) {
             return vbox({filler(), paragraph("Make the window a little larger, at least 60 by 22.") | ink(SOFT) | hcenter, filler()}) | bgcolor(paint(BASE)) | flex;
         }
+        if (welcome) return render_welcome(size.dimx);
         shared.rollback_target = preview_target();
         shared.focus = tour == VERSIONS ? Shared::VERSIONS
                        : tour == BLOCKS || tour == COLORS ? Shared::BLOCKS
@@ -1037,6 +1097,7 @@ public:
         using ui::Event;
         if (event.is_mouse()) return on_mouse(event);
         if (event == Event::CtrlC) { exit(); return true; }
+        if (welcome) return on_welcome(event);
         if (event.is_character() || event == Event::Return) s.message.clear();
 
         if (s.editing) {
@@ -1166,8 +1227,55 @@ private:
         return line.rfind(start, 0) == 0 ? s.version_argument(line.substr(start.size())) : 0;
     }
 
+    ui::Element render_welcome(int width) {
+        using namespace ui;
+        const auto ink = [](Rgb c) { return color(paint(c)); };
+        const std::chrono::duration<float> shown = std::chrono::steady_clock::now() - opened;
+        const std::vector<std::pair<std::string, std::string>> entries = {
+            {"Open your files", "enter"}, {"Take the one minute tour", "t"}, {"Quit", "q"}};
+        Elements menu;
+        for (size_t i = 0; i < entries.size(); ++i) {
+            const bool on = i == entry;
+            menu.push_back(hbox({text("  " + entries[i].first) | ink(on ? INK : SOFT) | flex, text(on ? "enter" : i == 0 ? "" : entries[i].second) | ink(FAINT), text("  ")}) |
+                           bgcolor(paint(on ? mix(PANE, SHARED, 0.6f) : BASE)) | ui::size(WIDTH, EQUAL, 40));
+        }
+        const auto used = std::count_if(s.blocks().begin(), s.blocks().end(), [](const Block& b) { return b.is_used; });
+        return vbox({
+                   filler(),
+                   std::make_shared<Logo>(s.motion ? shown.count() : Logo::LENGTH) | hcenter,
+                   text(""),
+                   text("The file system that remembers every save") | ink(SOFT) | hcenter,
+                   text(""),
+                   text(""),
+                   vbox(std::move(menu)) | hcenter,
+                   filler(),
+                   hbox({text("  " + s.path()) | ink(FAINT), filler(),
+                         text(plural(s.files.size(), "file") + ", " + std::to_string(used) + " of " + plural(s.blocks().size(), "block") + " used  ") | ink(FAINT)}),
+               }) | ui::size(WIDTH, EQUAL, width) | ui::color(paint(INK)) | bgcolor(paint(BASE)) | flex;
+    }
+    bool on_welcome(const ui::Event& event) {
+        using ui::Event;
+        if (event == Event::ArrowDown) entry = (entry + 1) % 3;
+        else if (event == Event::ArrowUp) entry = (entry + 2) % 3;
+        else if (event == Event::Return || event == Event::Escape || event == Event::t || event == Event::q) {
+            const size_t chosen = event == Event::Return ? entry : event == Event::t ? 1 : event == Event::q ? 2 : 0;
+            if (chosen == 2) { exit(); return true; }
+            enter();
+            if (chosen == 1) start_tour();
+        } else if (event == Event::Character('/')) {
+            enter();
+            set_line("/");
+        }
+        return true;
+    }
+    void enter() {
+        welcome = false;
+        s.appear();
+    }
+
     bool on_mouse(ui::Event& event) {
         const auto& mouse = event.mouse();
+        if (welcome) return true;
         if (mouse.button == ui::Mouse::WheelUp || mouse.button == ui::Mouse::WheelDown) {
             if (s.editing) return ComponentBase::OnEvent(event);
             shared.scroll += mouse.button == ui::Mouse::WheelUp ? -1 : 1;
@@ -1204,6 +1312,9 @@ private:
     int line_cursor = 0, draft_cursor = 0, focus = 0;
     size_t choice = 0;
     Step tour = OFF;
+    bool welcome = true;
+    size_t entry = 0;
+    std::chrono::steady_clock::time_point opened = std::chrono::steady_clock::now();
 };
 
 // Windows Terminal a través de WSL no anuncia el color real que sí admite.
