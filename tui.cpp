@@ -452,6 +452,12 @@ private:
     }
 
 public:
+    // Bloques que harían falta si cada versión guardara su propia copia, menos los usados.
+    size_t saved_by_sharing() const {
+        size_t total = 0;
+        for (const auto& b : shown_blocks) total += b.ref_count > 1 ? b.ref_count - 1 : 0;
+        return total;
+    }
     size_t orphans() const {
         return static_cast<size_t>(std::count_if(shown_blocks.begin(), shown_blocks.end(),
                                                  [](const Block& b) { return b.is_used && b.ref_count == 0; }));
@@ -815,6 +821,7 @@ private:
         const auto used = std::count_if(blocks.begin(), blocks.end(), [](const Block& b) { return b.is_used; });
         int x = text(left, disk_top - 1, "Disk", INK, true);
         x = text(x + 2, disk_top - 1, std::to_string(used) + " of " + plural(blocks.size(), "block") + " used", SOFT);
+        if (const size_t spared = s.saved_by_sharing()) x = text(x, disk_top - 1, ", " + std::to_string(spared) + " saved by sharing", SOFT);
         if (const size_t loose = s.orphans()) text(x + 2, disk_top - 1, std::to_string(loose) + " to clean up with /gc", mix(COPIED, WHITE, 0.35f));
 
         std::vector<bool> mine(blocks.size(), false);
@@ -939,6 +946,12 @@ public:
             const bool open = i == s.active;
             tabs.push_back(text(" " + s.files[i].name + " ") | ink(open ? INK : FAINT) |
                            bgcolor(paint(open ? PANE : BASE)) | reflect(boxes[i]));
+        }
+        int tabs_width = 12;
+        for (const auto& each : s.files) tabs_width += string_width(each.name) + 2;
+        if (size.dimx >= tabs_width + 62) {  // La frase solo aparece si cabe con holgura
+            tabs.push_back(filler());
+            tabs.push_back(text("Every save is kept. Only what changed takes up space.  ") | ink(FAINT));
         }
         Element stage = std::make_shared<Stage>(s, shared);
         if (s.editing) {
