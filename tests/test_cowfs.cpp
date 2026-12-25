@@ -1,5 +1,6 @@
 // Pruebas del sistema de archivos. Sin dependencias: `make test`.
 #include "../cowfs.hpp"
+#include "../cowfs_metadata.hpp"
 
 #include <cstdio>
 #include <filesystem>
@@ -324,6 +325,13 @@ void rejects_bad_images() {
     CHECK(!throws<std::runtime_error>(opens));
 }
 
+void escapes_metadata() {
+    COWFileSystem fs(DISK, 8 * 8, 8);
+    save(fs, "a\"b\\c\n", "x");
+    const std::string json = MetadataManager::generate_metadata_json(fs);
+    CHECK(json.find("a\\\"b\\\\c\\u000a") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -339,6 +347,7 @@ int main() {
         {"respects the file limit", respects_the_file_limit},
         {"survives a restart", survives_a_restart},
         {"rejects bad images", rejects_bad_images},
+        {"escapes metadata", escapes_metadata},
     };
     std::cerr.setstate(std::ios::failbit);  // Los errores provocados no ensucian la salida
     for (const auto& [name, test] : tests) {
