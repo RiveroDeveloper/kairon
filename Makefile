@@ -4,9 +4,20 @@ BUILD ?= build
 WARN = -Wall -Wextra -Wpedantic -Wshadow
 SANITIZE = -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all
 
-.PHONY: all demo test sanitize clean
+# Interfaz de terminal: FTXUI (MIT), 0,7 MB, solo dentro de $(BUILD)
+FTXUI_VERSION = 7.0.3
+FTXUI_SHA256 = 44fd622d2428f4dac56817e4e652b3d1ca263ede3bc02fa6d328f0ece9155bae
+FTXUI_URL = https://github.com/ArthurSonzogni/FTXUI/releases/download/v$(FTXUI_VERSION)/ftxui-$(FTXUI_VERSION)-Linux.tar.gz
+FTXUI = $(BUILD)/ftxui-$(FTXUI_VERSION)-Linux
+FTXUI_LIBS = -L$(FTXUI)/lib -lftxui-component -lftxui-dom -lftxui-screen -pthread
+DISK ?= kairon.img
 
-all: $(BUILD)/demo
+.PHONY: all run demo test sanitize clean
+
+all: $(BUILD)/kairon $(BUILD)/demo
+
+run: $(BUILD)/kairon
+	@$(BUILD)/kairon $(DISK)
 
 $(BUILD)/%.o: %.cpp cowfs.hpp cowfs_metadata.hpp
 	@mkdir -p $(@D)
@@ -15,6 +26,18 @@ $(BUILD)/%.o: %.cpp cowfs.hpp cowfs_metadata.hpp
 $(BUILD)/san/%.o: %.cpp cowfs.hpp cowfs_metadata.hpp
 	@mkdir -p $(@D)
 	$(CXX) -std=c++17 $(WARN) $(SANITIZE) $(CPPFLAGS) -c $< -o $@
+
+$(FTXUI)/include/ftxui/ftxui.hpp:
+	@mkdir -p $(BUILD)
+	curl -fsSL -o $(BUILD)/ftxui.tar.gz $(FTXUI_URL)
+	echo "$(FTXUI_SHA256)  $(BUILD)/ftxui.tar.gz" | sha256sum -c -
+	tar xzmf $(BUILD)/ftxui.tar.gz -C $(BUILD)
+
+$(BUILD)/tui.o: CPPFLAGS = -isystem $(FTXUI)/include
+$(BUILD)/tui.o: | $(FTXUI)/include/ftxui/ftxui.hpp
+
+$(BUILD)/kairon: $(BUILD)/tui.o $(BUILD)/cowfs.o
+	$(CXX) $^ $(FTXUI_LIBS) -o $@
 
 $(BUILD)/demo: $(BUILD)/main.o $(BUILD)/cowfs.o $(BUILD)/cowfs_metadata.o
 	$(CXX) $^ -o $@
