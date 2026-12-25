@@ -378,8 +378,9 @@ VersionInfo COWFileSystem::preview_write(fd_t fd, size_t base, const void* buffe
     return version;
 }
 
-// Decide qué bloques de la versión base sirven para el contenido nuevo: los que
-// conservan los mismos bytes en la misma posición.
+// Decide qué bloques de la versión base sirven para el contenido nuevo. Un bloque
+// se reutiliza si sus bytes siguen a la misma distancia del principio o del final:
+// así, insertar o borrar en medio no obliga a copiar lo que viene después.
 void COWFileSystem::share_blocks(const VersionInfo* base, const uint8_t* bytes, size_t size, VersionInfo& out) const {
     struct Match {
         size_t position, length, block;
@@ -393,8 +394,10 @@ void COWFileSystem::share_blocks(const VersionInfo* base, const uint8_t* bytes, 
                 return position >= end && position <= size && length <= size - position &&
                        std::memcmp(block_data(base->blocks[i]), bytes + position, length) == 0;
             };
-            if (fits(old_position)) {
-                const size_t position = old_position;
+            const size_t to_end = base->size - old_position;
+            const bool from_start = fits(old_position);
+            if (from_start || (to_end <= size && fits(size - to_end))) {
+                const size_t position = from_start ? old_position : size - to_end;
                 matches.push_back({position, length, base->blocks[i]});
                 end = position + length;
             }
