@@ -16,6 +16,41 @@ Each time a file is saved Kairon keeps the previous version. The new version reu
 
 A block shared by several versions is drawn as one long piece. The number on the right is its reference counter.
 
+## Run It
+
+It needs Linux or WSL on x86-64, `make`, `curl` and a C++17 compiler. The terminal interface uses [FTXUI](https://github.com/ArthurSonzogni/FTXUI) (MIT). `make` downloads the prebuilt 0.7 MB release into `build/` and checks its SHA-256. The library itself has no dependencies.
+
+```sh
+make run
+```
+
+From PowerShell, inside this folder:
+
+```powershell
+wsl make run
+```
+
+The disk is saved in `kairon.img`. Use `make run DISK=other.img` for a different one, or `build/kairon --help` for the number and size of blocks. A new disk starts with two sample files.
+
+### Keys and Commands
+
+| Key | Action |
+|---|---|
+| `←` `→` | Choose a version |
+| `Enter` | Edit it, with a live preview of the blocks that will be copied |
+| `Ctrl+S` / `Esc` | Save or discard the edit |
+| `Tab` | Next file |
+| `/` | Show the commands |
+
+| Command | Action |
+|---|---|
+| `/use 2` | Make version 2 current and keep the rest |
+| `/rollback 2` | Go back to version 2 and delete the later ones |
+| `/gc` | Free the blocks no version uses |
+| `/new`, `/open`, `/delete` | Manage files |
+
+Pink blocks are the ones the selected version had to write. Blue ones are reused from the version it came from. The mouse works too. Point at a block to see which versions use it.
+
 ## How It Works
 
 **Block maps.** Every version stores the list of blocks that form its content and how many bytes it uses of each one. Versions share a block by listing the same index.
