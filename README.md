@@ -1,5 +1,3 @@
-# Kairon
-
 ![Kairon welcome screen in the terminal](docs/welcome.png)
 
 A copy-on-write file system in C++17, with a terminal interface that shows what happens to every block.
