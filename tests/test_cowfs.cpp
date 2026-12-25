@@ -218,6 +218,43 @@ void handles_a_full_disk() {
     CHECK(consistent(fs));
 }
 
+void validates_names_and_descriptors() {
+    COWFileSystem fs(DISK, 8 * 8, 8);
+    CHECK(fs.create("") == -1);
+    CHECK(fs.create(std::string(MAX_FILENAME_LENGTH + 1, 'n')) == -1);
+    const std::string longest(MAX_FILENAME_LENGTH, 'n');
+    const fd_t fd = fs.create(longest);
+    CHECK(fd >= 0 && fs.create(longest) == -1);
+    CHECK(!fs.remove(longest));  // Abierto
+    CHECK(fs.close(fd) == 0 && fs.close(fd) == -1);
+    CHECK(fs.remove(longest) && !fs.remove(longest));
+
+    char byte = 0;
+    CHECK(fs.read(-1, &byte, 1) == -1 && fs.read(5000, &byte, 1) == -1 && fs.write(3, &byte, 1) == -1);
+    CHECK(fs.open("missing", FileMode::READ) == -1 && fs.open("missing", FileMode::WRITE) == -1);
+    CHECK(fs.get_version_history(-1).empty() && fs.get_file_size(-1) == 0);
+
+    save(fs, "a", "abc");
+    const fd_t reader = fs.open("a", FileMode::READ);
+    CHECK(fs.write(reader, "x", 1) == -1 && fs.write(reader, nullptr, 1) == -1);
+    CHECK(fs.read(reader, &byte, 1) == 1 && byte == 'a');
+    CHECK(fs.read(reader, &byte, 1) == 1 && byte == 'b');
+    save(fs, "a", "z");  // El lector queda más allá del final
+    CHECK(fs.read(reader, &byte, 1) == 0);
+    fs.close(reader);
+}
+
+void respects_the_file_limit() {
+    COWFileSystem fs(DISK, 8 * 8, 8);
+    for (size_t i = 0; i < MAX_FILES; ++i) {
+        const fd_t fd = fs.create("f" + std::to_string(i));
+        if (fd < 0) { CHECK(fd >= 0); break; }
+        fs.close(fd);
+    }
+    CHECK(fs.create("extra") == -1);
+    CHECK(fs.remove("f7") && save(fs, "extra", "ok") && load(fs, "extra") == "ok");
+}
+
 }  // namespace
 
 int main() {
@@ -229,6 +266,8 @@ int main() {
         {"reverts without losing versions", reverts_without_losing_versions},
         {"rolls back and collects", rolls_back_and_collects},
         {"handles a full disk", handles_a_full_disk},
+        {"validates names and descriptors", validates_names_and_descriptors},
+        {"respects the file limit", respects_the_file_limit},
     };
     std::cerr.setstate(std::ios::failbit);  // Los errores provocados no ensucian la salida
     for (const auto& [name, test] : tests) {
