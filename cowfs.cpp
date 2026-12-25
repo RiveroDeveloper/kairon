@@ -196,12 +196,25 @@ void COWFileSystem::load(const std::string& image) {
 }
 
 bool COWFileSystem::sync() {
+    // Se escribe aparte y se renombra: un fallo a medias no daña la imagen anterior.
+    const std::string temporary = disk_path + ".tmp";
     const std::string image = serialize();
-    std::ofstream disk(disk_path, std::ios::binary | std::ios::trunc);
-    disk.write(image.data(), static_cast<std::streamsize>(image.size()));
-    disk.close();
-    if (!disk) {
-        std::cerr << "Error: cannot write " << disk_path << std::endl;
+    std::error_code error;
+    {
+        std::ofstream disk(temporary, std::ios::binary | std::ios::trunc);
+        disk.write(image.data(), static_cast<std::streamsize>(image.size()));
+        disk.close();
+        if (!disk) {
+            std::cerr << "Error: cannot write " << temporary << std::endl;
+            std::filesystem::remove(temporary, error);
+            return false;
+        }
+    }
+    std::filesystem::rename(temporary, disk_path, error);
+    if (error) {
+        std::cerr << "Error: cannot replace " << disk_path << ": " << error.message() << std::endl;
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
         return false;
     }
     return true;
