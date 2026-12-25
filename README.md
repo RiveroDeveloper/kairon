@@ -51,6 +51,15 @@ The disk is saved in `kairon.img`. Use `make run DISK=other.img` for a different
 
 Pink blocks are the ones the selected version had to write. Blue ones are reused from the version it came from. The mouse works too. Point at a block to see which versions use it.
 
+### Tests
+
+```sh
+make test       # 13 tests, including thousands of random operations against a simple model
+make sanitize   # the same tests with AddressSanitizer and UndefinedBehaviorSanitizer
+make test-ui    # drives the interface with fixed and random keys (needs Python 3)
+make demo       # the console walkthrough in main.cpp
+```
+
 ## How It Works
 
 **Block maps.** Every version stores the list of blocks that form its content and how many bytes it uses of each one. Versions share a block by listing the same index.
