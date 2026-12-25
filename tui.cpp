@@ -815,6 +815,30 @@ private:
             cell.background_color = paint(ground);
             put(cx, cy, glyph, ink);
         }
+        if (t < 1) draw_chips(position);
+    }
+
+    // Fichas que van de la pieza a su lugar en el disco.
+    template <typename Position>
+    void draw_chips(const Position& position) {
+        const float p = std::clamp((t - 0.2f) / 0.6f, 0.f, 1.f);
+        if (p <= 0 || p >= 1) return;
+        const float travel = p * p * (3 - 2 * p);
+        const auto fly = [&](const Piece& piece, Rgb color) {
+            const auto [tx, ty] = position(piece.block);
+            const float sx = x_of(piece.from) + 1;
+            const auto sy = static_cast<float>(std::clamp(y_of(piece.row), map_top, map_bottom));
+            const int x = static_cast<int>(std::lround(sx + (static_cast<float>(tx) - sx) * travel));
+            const int y = static_cast<int>(std::lround(sy + (static_cast<float>(ty) - sy) * travel));
+            put(x, y, "█", color);
+            put(x + 1, y, "█", color);
+        };
+        for (const auto& piece : s.pieces()) {
+            if (piece.block != NO_BLOCK && !s.before_blocks[piece.block].ref_count) fly(piece, mix(COPIED, WHITE, 0.25f));
+        }
+        for (const auto& piece : s.before) {
+            if (piece.block != NO_BLOCK && !s.blocks()[piece.block].ref_count) fly(piece, mix(FADED, WHITE, 0.3f));
+        }
     }
 
     const Session& s;
