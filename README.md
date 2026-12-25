@@ -36,6 +36,14 @@ On Windows, run the last step from PowerShell as `wsl make run`.
 
 The disk is saved in `kairon.img`. Use `make run DISK=other.img` for a different one, or `build/kairon --help` for the number and size of blocks. A new disk starts with two sample files.
 
+### Try It
+
+1. Choose "Open your files", type `/new notes.txt` and press `Enter`.
+2. Write a few lines and press `Ctrl+S`. That is version 1.
+3. Press `Enter`, change a word and press `Ctrl+S` again. Now there are two versions.
+4. Type `/use 1` and press `Enter` to go back to the first one. Version 2 is still there.
+5. Press `Ctrl+C` to quit. Everything is saved for the next time.
+
 ### Keys and Commands
 
 | Key | Action |
