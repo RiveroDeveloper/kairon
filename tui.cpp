@@ -77,6 +77,7 @@ const std::vector<Command> COMMANDS = {
     {"new", "<name>", "Create a file"},
     {"open", "<name>", "Switch to another file"},
     {"delete", "<name>", "Delete a file and its history"},
+    {"tour", "", "Learn how it works in one minute"},
     {"quit", "", "Save the disk and exit"},
 };
 
@@ -117,6 +118,7 @@ public:
         fs.list_files(names);
         if (names.empty()) {
             add_sample();
+            is_new = true;
         }
         reload();
         selected = file().current;
@@ -275,6 +277,7 @@ public:
     size_t active = 0;
     size_t selected = 0;
     bool editing = false;
+    bool is_new = false;  // Disco recién creado con el ejemplo
     std::string draft;
     std::string message;
     bool message_is_error = false;
@@ -526,6 +529,7 @@ struct Shared {  // Lo que comparten el dibujo y los eventos
     std::vector<Hit> hits;
     size_t hover = NO_BLOCK;
     size_t rollback_target = 0;  // Vista previa de /rollback
+    enum Focus { ALL, VERSIONS, BLOCKS, DISK } focus = ALL;  // Zona que explica el recorrido
     int scroll = 0;
     int max_scroll = 0;
     float width_from = 0, width_to = 0, offset_from = 0, offset_to = 0;
@@ -576,6 +580,7 @@ public:
         draw_headers();
         draw_info(info_line);
         draw_disk(per_line);
+        spotlight();
         if (t < 1) ui::animation::RequestAnimationFrame();
     }
 
@@ -608,6 +613,23 @@ private:
         stride = std::clamp(available / static_cast<int>(rows), 1, 4);
         shared.max_scroll = std::max(0, static_cast<int>(rows) - available / stride);
         shared.scroll = std::clamp(shared.scroll, 0, shared.max_scroll);
+    }
+
+    // Atenúa todo menos la zona que se está explicando.
+    void spotlight() {
+        if (shared.focus == Shared::ALL) return;
+        const int from = shared.focus == Shared::VERSIONS ? header_top : shared.focus == Shared::BLOCKS ? map_top : disk_top - 1;
+        const int to = shared.focus == Shared::VERSIONS ? header_top + 1 : shared.focus == Shared::BLOCKS ? info_line : box_.y_max;
+        for (int y = box_.y_min; y <= box_.y_max; ++y) {
+            if (y >= from && y <= to) continue;
+            for (int x = box_.x_min; x <= box_.x_max; ++x) {
+                auto& cell = screen->CellAt(x, y);
+                cell.foreground_color = ui::Color::Interpolate(0.72f, cell.foreground_color, paint(BASE));
+                if (cell.background_color != ui::Color(ui::Color::Default)) {
+                    cell.background_color = ui::Color::Interpolate(0.72f, cell.background_color, paint(BASE));
+                }
+            }
+        }
     }
 
     float x_of(float c) const { return static_cast<float>(left) + c * column - scroll_x; }
@@ -909,7 +931,7 @@ public:
         option.multiline = false;
         option.content = &line;
         option.cursor_position = &line_cursor;
-        option.placeholder = "Type / to see what you can do";
+        option.placeholder = "Type / to see what you can do, or /tour to learn how it works";
         option.transform = plain;
         option.on_change = [this] { choice = 0; };
         prompt = ui::Input(option);
@@ -925,6 +947,7 @@ public:
         };
         editor = ui::Input(text);
         Add(ui::Container::Tab({prompt, editor}, &focus));
+        if (s.is_new) tour = VERSIONS;
     }
 
     ui::Element OnRender() override {
@@ -939,6 +962,10 @@ public:
             return vbox({filler(), paragraph("Make the window a little larger, at least 60 by 22.") | ink(SOFT) | hcenter, filler()}) | bgcolor(paint(BASE)) | flex;
         }
         shared.rollback_target = preview_target();
+        shared.focus = tour == VERSIONS ? Shared::VERSIONS
+                       : tour == BLOCKS || tour == COLORS ? Shared::BLOCKS
+                       : tour == DISK ? Shared::DISK
+                                      : Shared::ALL;
 
         Elements tabs{text("  "), text("kairon") | bold | ink(INK), text("   ")};
         boxes.assign(s.files.size(), Box{});
@@ -990,7 +1017,16 @@ public:
         Element foot = s.message.empty() ? text(hints) | ink(FAINT)
                                          : text(s.message) | ink(s.message_is_error ? mix(COPIED, WHITE, 0.4f) : INK);
         Elements page{text(""), hbox(tabs), text(""), body, text("")};
-        if (!s.editing) {
+        if (tour) {
+            page.push_back(hbox({text(" "), hbox({text(" "), paragraph(lesson()) | ink(INK) | flex | ui::size(HEIGHT, GREATER_THAN, 2), text("   "),
+                                                 vbox({text(std::to_string(tour) + " of " + std::to_string(LAST)) | ink(FAINT)}), text(" ")}) |
+                                                borderStyled(ROUNDED, paint(mix(COPIED, BASE, 0.25f))) | flex, text(" ")}));
+            foot = text(s.message_is_error ? s.message
+                        : s.editing ? "Ctrl+S save    Esc leave the tour"
+                        : tour == TRY ? "Enter open the file    Esc leave the tour"
+                        : tour == LAST ? "Enter finish"
+                                       : "Enter next    Esc leave the tour") | ink(s.message_is_error ? mix(COPIED, WHITE, 0.4f) : SOFT);
+        } else if (!s.editing) {
             page.push_back(hbox({text(" "), hbox({text("› ") | ink(SOFT), prompt->Render() | flex}) | borderStyled(ROUNDED, paint(LINE)) | flex, text(" ")}));
         }
         page.push_back(hbox({text("  "), foot}));
@@ -1004,13 +1040,27 @@ public:
         if (event.is_character() || event == Event::Return) s.message.clear();
 
         if (s.editing) {
-            if (event == Event::Escape) { s.cancel_edit(); return true; }
+            if (event == Event::Escape) { s.cancel_edit(); tour = OFF; return true; }
             if (event == Event::CtrlS) {
+                const size_t count = s.file().versions.size();
                 s.save_edit();
                 shared.hover = NO_BLOCK;
+                if (tour && !s.editing) tour = s.file().versions.size() > count ? DISK : TRY;
                 return true;
             }
             return ComponentBase::OnEvent(event);
+        }
+        if (tour) {
+            if (event == Event::ArrowLeft && s.selected > 1) s.select(s.selected - 1);
+            if (event == Event::ArrowRight) s.select(s.selected + 1);
+            if (event == Event::Escape) { tour = OFF; s.message.clear(); }
+            if (event == Event::Return) {
+                if (tour == TRY) { start_edit(); tour = EDIT; }
+                else tour = tour == LAST ? OFF : static_cast<Step>(tour + 1);
+                if (tour == TRY) s.select(s.file().current);
+                s.message.clear();
+            }
+            return true;
         }
         const auto options = matches();
         if (line.empty()) {
@@ -1040,6 +1090,39 @@ public:
     }
 
 private:
+    enum Step { OFF, VERSIONS, BLOCKS, COLORS, TRY, EDIT, DISK, LAST };
+
+    // Una idea por paso, con las cifras del archivo que hay en pantalla.
+    std::string lesson() const {
+        const size_t count = s.file().versions.size();
+        const std::string chosen = "v" + std::to_string(s.selected);
+        switch (tour) {
+            case VERSIONS:
+                return s.file().name + " has been saved " + (count == 1 ? "once" : std::to_string(count) + " times") +
+                       ". Each column is one of those versions, from the oldest to the newest.";
+            case BLOCKS:
+                return "The file is stored in small blocks, drawn as bars. A long bar is a single block shared by several versions, so it is stored only once.";
+            case COLORS:
+                return "Pink is what " + chosen + " had to write. Blue is what it reused. Press ← and → to compare versions.";
+            case TRY:
+                return s.message.empty() ? "Now try it yourself. Press Enter to open the file." : "Nothing changed. Press Enter and change a word this time.";
+            case EDIT:
+                return ui::Terminal::Size().dimx < 100 ? "Change any word, then press Ctrl+S to save a new version."
+                                                       : "Change any word and watch the draft column. Pink blocks will be written, blue ones reused. Then press Ctrl+S.";
+            case DISK:
+                return "Saved as " + chosen + ". This is the disk. Each number is how many versions use that block, and only the pink ones are new.";
+            case LAST:
+                return "To go back in time, choose a version with ← and type /use. To delete the newer ones as well, type /rollback.";
+            case OFF: break;
+        }
+        return "";
+    }
+    void start_tour() {
+        if (!s.has_file()) { s.say("Create a file first: /new notes.txt", true); return; }
+        s.select(s.file().current);
+        tour = s.file().versions.empty() ? TRY : VERSIONS;
+    }
+
     static ui::Element plain(ui::InputState state) {
         return state.element | ui::color(paint(state.is_placeholder ? FAINT : INK));
     }
@@ -1058,6 +1141,7 @@ private:
     void submit(const std::string& text) {
         set_line("");
         shared.hover = NO_BLOCK;
+        if (text == "tour" || text == "/tour") { start_tour(); return; }
         if (!s.run(text)) exit();
         if (s.editing) draft_cursor = 0;
     }
@@ -1100,7 +1184,7 @@ private:
             }
         }
         shared.hover = hover;
-        if (click && !s.editing) {
+        if (click && !s.editing && !tour) {
             for (size_t i = 0; i < boxes.size(); ++i) {
                 if (boxes[i].Contain(mouse.x, mouse.y)) s.switch_file(i);
             }
@@ -1119,6 +1203,7 @@ private:
     std::string line;
     int line_cursor = 0, draft_cursor = 0, focus = 0;
     size_t choice = 0;
+    Step tour = OFF;
 };
 
 // Windows Terminal a través de WSL no anuncia el color real que sí admite.
