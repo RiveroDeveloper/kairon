@@ -76,6 +76,9 @@ public:
     ssize_t read(fd_t fd, void* buffer, size_t size);
     // Reemplaza el contenido completo y crea una versión nueva.
     ssize_t write(fd_t fd, const void* buffer, size_t size);
+    // Mapa que resultaría de escribir sobre la versión base, sin escribir nada:
+    // los bloques que habría que copiar salen como NO_BLOCK.
+    VersionInfo preview_write(fd_t fd, size_t base, const void* buffer, size_t size) const;
     int close(fd_t fd);
     // Elimina el archivo y su historial. Falla si está abierto.
     bool remove(const std::string& filename);

@@ -368,6 +368,16 @@ ssize_t COWFileSystem::write(fd_t fd, const void* buffer, size_t size) {
     return static_cast<ssize_t>(size);
 }
 
+VersionInfo COWFileSystem::preview_write(fd_t fd, size_t base, const void* buffer, size_t size) const {
+    VersionInfo version;
+    if (!valid_fd(fd) || (!buffer && size > 0)) return version;
+    version.size = size;
+    version.prev_version = base;
+    share_blocks(find_version(inodes[file_descriptors[fd].inode], base),
+                 static_cast<const uint8_t*>(buffer), size, version);
+    return version;
+}
+
 // Decide qué bloques de la versión base sirven para el contenido nuevo: los que
 // conservan los mismos bytes en la misma posición.
 void COWFileSystem::share_blocks(const VersionInfo* base, const uint8_t* bytes, size_t size, VersionInfo& out) const {
