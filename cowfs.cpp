@@ -434,6 +434,15 @@ std::vector<VersionInfo> COWFileSystem::get_version_history(fd_t fd) const {
     return inodes[file_descriptors[fd].inode].version_history;
 }
 
+bool COWFileSystem::read_version(fd_t fd, size_t version, std::vector<uint8_t>& out) const {
+    if (!valid_fd(fd)) return false;
+    const VersionInfo* info = find_version(inodes[file_descriptors[fd].inode], version);
+    if (!info) return false;
+    out.resize(info->size);
+    copy_out(*info, 0, out.data(), out.size());
+    return true;
+}
+
 bool COWFileSystem::revert_to_version(fd_t fd, size_t version) {
     if (!writable_fd(fd)) {
         std::cerr << "Error: File not opened for writing" << std::endl;

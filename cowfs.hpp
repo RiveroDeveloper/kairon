@@ -82,6 +82,8 @@ public:
 
     size_t get_version_count(fd_t fd) const;
     std::vector<VersionInfo> get_version_history(fd_t fd) const;
+    // Lee una versión cualquiera sin cambiar la actual.
+    bool read_version(fd_t fd, size_t version, std::vector<uint8_t>& data) const;
     // Cambia la versión actual sin borrar ninguna.
     bool revert_to_version(fd_t fd, size_t version);
     // Vuelve a una versión y borra todas las posteriores.
