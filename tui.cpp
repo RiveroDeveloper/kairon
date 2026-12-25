@@ -1009,20 +1009,39 @@ bool supports_true_color() {
 }
 
 const char* const USAGE =
-    "Usage: kairon [disk image]\n";
+    "Usage: kairon [disk image] [--blocks N] [--block-size BYTES] [--no-motion]\n"
+    "Defaults: kairon.img, 128 blocks of 64 bytes.\n"
+    "An existing image must be opened with the sizes it was created with.\n";
+
+size_t positive(const std::string& text, size_t max) {
+    if (text.empty() || text.size() > 9 || text.find_first_not_of("0123456789") != std::string::npos) return 0;
+    const size_t value = std::stoul(text);
+    return value <= max ? value : 0;
+}
 
 }  // namespace
 
 int main(int argc, char** argv) {
     std::string path = "kairon.img";
-    if (argc > 1) path = argv[1];
-    if (argc > 2 || path[0] == '-') { std::cerr << USAGE; return 2; }
+    size_t blocks = 128, block_size = 64;
+    bool motion = true;
+    for (int i = 1; i < argc; ++i) {
+        const std::string option = argv[i];
+        if (option == "--help" || option == "-h") { std::cout << USAGE; return 0; }
+        if (option == "--no-motion") motion = false;
+        else if ((option == "--blocks" || option == "--block-size") && i + 1 < argc) {
+            const size_t value = positive(argv[++i], option == "--blocks" ? 512 : 4096);
+            if (value == 0) { std::cerr << option << " is out of range\n" << USAGE; return 2; }
+            (option == "--blocks" ? blocks : block_size) = value;
+        } else if (option[0] == '-') { std::cerr << USAGE; return 2; }
+        else path = option;
+    }
     if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
         std::cerr << "kairon needs an interactive terminal\n";
         return 2;
     }
     try {
-        Session session(path, 128 * 64, 64, true);
+        Session session(path, blocks * block_size, block_size, motion);
         auto app = ui::App::Fullscreen();
         app.ForceHandleCtrlC(false);
         app.Loop(ui::Make<Interface>(session, app.ExitLoopClosure(), supports_true_color()));
