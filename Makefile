@@ -12,7 +12,7 @@ FTXUI = $(BUILD)/ftxui-$(FTXUI_VERSION)-Linux
 FTXUI_LIBS = -L$(FTXUI)/lib -lftxui-component -lftxui-dom -lftxui-screen -pthread
 DISK ?= kairon.img
 
-.PHONY: all run demo test sanitize clean
+.PHONY: all run demo test test-ui sanitize clean
 
 all: $(BUILD)/kairon $(BUILD)/demo
 
@@ -33,11 +33,14 @@ $(FTXUI)/include/ftxui/ftxui.hpp:
 	echo "$(FTXUI_SHA256)  $(BUILD)/ftxui.tar.gz" | sha256sum -c -
 	tar xzmf $(BUILD)/ftxui.tar.gz -C $(BUILD)
 
-$(BUILD)/tui.o: CPPFLAGS = -isystem $(FTXUI)/include
-$(BUILD)/tui.o: | $(FTXUI)/include/ftxui/ftxui.hpp
+$(BUILD)/tui.o $(BUILD)/san/tui.o: CPPFLAGS = -isystem $(FTXUI)/include
+$(BUILD)/tui.o $(BUILD)/san/tui.o: | $(FTXUI)/include/ftxui/ftxui.hpp
 
 $(BUILD)/kairon: $(BUILD)/tui.o $(BUILD)/cowfs.o
 	$(CXX) $^ $(FTXUI_LIBS) -o $@
+
+$(BUILD)/san/kairon: $(BUILD)/san/tui.o $(BUILD)/san/cowfs.o
+	$(CXX) $(SANITIZE) $^ $(FTXUI_LIBS) -o $@
 
 $(BUILD)/demo: $(BUILD)/main.o $(BUILD)/cowfs.o $(BUILD)/cowfs_metadata.o
 	$(CXX) $^ -o $@
@@ -54,6 +57,10 @@ demo: $(BUILD)/demo
 # Cada prueba usa su propia carpeta, así que `make -j2 test sanitize` es seguro.
 test: $(BUILD)/tests/run
 	cd $(BUILD)/tests && ./run
+
+# FTXUI viene ya compilada sin ASan: se omite la única comprobación que eso confunde.
+test-ui: $(BUILD)/san/kairon
+	ASAN_OPTIONS=detect_container_overflow=0 python3 tests/test_tui.py $(BUILD)/san/kairon $(SEEDS)
 
 sanitize: $(BUILD)/san/tests/run
 	cd $(BUILD)/san/tests && ./run
