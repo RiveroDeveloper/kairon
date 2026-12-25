@@ -33,7 +33,8 @@ void mostrarVersionesDetalladas(cowfs::COWFileSystem& fs, const std::string& nom
               << std::setw(15) << "Tamano" 
               << std::setw(15) << "Delta inicio"
               << std::setw(15) << "Delta tamano"
-              << "Version previa" << std::endl;
+              << std::setw(16) << "Version previa"
+              << "Bloques" << std::endl;
     std::cout << std::string(90, '-') << std::endl;
     
     for (const auto& v : versiones) {
@@ -42,7 +43,9 @@ void mostrarVersionesDetalladas(cowfs::COWFileSystem& fs, const std::string& nom
                   << std::setw(15) << v.size 
                   << std::setw(15) << v.delta_start
                   << std::setw(15) << v.delta_size
-                  << v.prev_version << std::endl;
+                  << std::setw(16) << v.prev_version;
+        for (size_t bloque : v.blocks) std::cout << bloque << " ";
+        std::cout << std::endl;
     }
     std::cout << std::string(70, '-') << std::endl;
     std::cout << "Numero total de versiones: " << versiones.size() << std::endl;
@@ -221,9 +224,9 @@ int main() {
     try {
         mostrarSeccion("EJEMPLO DE SISTEMA DE ARCHIVOS CON COPY-ON-WRITE (COW)");
         
-        // Crear un sistema de archivos de 10MB
-        const size_t TAMANO_DISCO = 10 * 1024 * 1024; // 10MB
-        cowfs::COWFileSystem fs("cowfs_disk.dat", TAMANO_DISCO);
+        // Disco de 64 KB con bloques de 64 bytes: con textos cortos se ve qué se comparte
+        const size_t TAMANO_DISCO = 64 * 1024;
+        cowfs::COWFileSystem fs("cowfs_disk.dat", TAMANO_DISCO, 64);
         
         std::cout << "Sistema de archivos COW inicializado correctamente" << std::endl;
         mostrarUsoMemoria(fs);
@@ -238,6 +241,7 @@ int main() {
         
         // Crear un nuevo archivo para pruebas de versiones
         std::string nombre_archivo = "prueba_versiones.txt";
+        fs.remove(nombre_archivo); // Puede quedar de una ejecución anterior
         cowfs::fd_t fd = fs.create(nombre_archivo);
         if (fd < 0) {
             std::cerr << "Error al crear el archivo '" << nombre_archivo << "'" << std::endl;
