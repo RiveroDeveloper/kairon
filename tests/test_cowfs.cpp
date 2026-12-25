@@ -8,6 +8,9 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <map>
+#include <memory>
+#include <random>
 #include <string>
 #include <stdexcept>
 
@@ -332,6 +335,61 @@ void escapes_metadata() {
     CHECK(json.find("a\\\"b\\\\c\\u000a") != std::string::npos);
 }
 
+// Miles de operaciones al azar comparadas con un modelo trivial en memoria.
+void matches_a_simple_model() {
+    struct Model { std::vector<std::string> versions; size_t current = 0; };
+    std::mt19937 random(20260101);
+    const auto pick = [&](size_t n) { return static_cast<size_t>(random() % n); };
+    std::map<std::string, Model> model;
+    auto fs = std::make_unique<COWFileSystem>(DISK, 60 * 8, 8);
+    size_t full = 0;
+
+    for (int step = 0; step < 6000 && failures == 0; ++step) {
+        const std::string name(1, static_cast<char>('a' + pick(4)));
+        const auto found = model.find(name);
+        const size_t action = pick(20);
+        if (action < 12) {
+            std::string text = found != model.end() && found->second.current
+                                   ? found->second.versions[found->second.current - 1] : "";
+            const size_t at = pick(text.size() + 1);
+            if (pick(3) == 0) text.erase(at, pick(20));
+            else if (pick(2) && at < text.size()) text[at] = static_cast<char>('A' + pick(26));
+            else text.insert(at, std::string(pick(30), static_cast<char>('A' + pick(26))));
+            const bool ok = save(*fs, name, text);
+            Model& m = model[name];
+            const std::string before = m.current ? m.versions[m.current - 1] : "";
+            if (!ok) ++full;
+            else if (text != before) {
+                m.versions.push_back(text);
+                m.current = m.versions.size();
+            }
+        } else if (action < 17 && found != model.end() && found->second.current) {
+            Model& m = found->second;
+            const size_t target = 1 + pick(m.versions.size());
+            const bool rollback = pick(3) > 0;
+            CHECK(change(*fs, name, target, rollback));
+            m.current = target;
+            if (rollback) m.versions.resize(target);
+        } else if (action == 17) {
+            CHECK(fs->remove(name) == (found != model.end()));
+            model.erase(name);
+        } else if (action == 18) {
+            fs->garbage_collect();
+            CHECK(orphans(*fs) == 0);
+        } else if (action == 19) {
+            fs.reset();
+            fs = std::make_unique<COWFileSystem>(DISK, 60 * 8, 8);
+        }
+        CHECK(consistent(*fs));
+        for (const auto& [file, m] : model) {
+            CHECK(load(*fs, file) == (m.current ? m.versions[m.current - 1] : ""));
+            CHECK(history(*fs, file).size() == m.versions.size());
+            for (size_t v = 1; v <= m.versions.size(); ++v) CHECK(load(*fs, file, v) == m.versions[v - 1]);
+        }
+    }
+    CHECK(full > 0);  // La prueba también debe pasar por el disco lleno
+}
+
 }  // namespace
 
 int main() {
@@ -348,6 +406,7 @@ int main() {
         {"survives a restart", survives_a_restart},
         {"rejects bad images", rejects_bad_images},
         {"escapes metadata", escapes_metadata},
+        {"matches a simple model", matches_a_simple_model},
     };
     std::cerr.setstate(std::ios::failbit);  // Los errores provocados no ensucian la salida
     for (const auto& [name, test] : tests) {
